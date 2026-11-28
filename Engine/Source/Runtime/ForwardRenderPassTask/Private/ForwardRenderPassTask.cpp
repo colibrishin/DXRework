@@ -125,6 +125,7 @@ namespace Engine
 	{
 		m_local_param_pool_.reset();
 		m_instance_pool_.reset();
+		m_visible_pool_.reset();
 		m_heaps_.clear();
 		std::ranges::fill(m_used_shader_textures_, nullptr);
 	}
@@ -227,6 +228,8 @@ namespace Engine
 		auto instance_token = SingletonSpinLock::GetInstance().Lock(m_instance_pool_ticket_);
 		m_instance_pool_.advance();
 		StructuredBufferTypeProxy<Graphics::SBs::InstanceSB>& instance = m_instance_pool_.get();
+		m_visible_pool_.advance();
+		StructuredBufferTypeProxy<Graphics::SBs::VisibleSB>& visible = m_visible_pool_.get();
 		instance_token.Release();
 		
 		aligned_vector<Graphics::SBs::InstanceSB *> instances;
@@ -263,6 +266,7 @@ namespace Engine
 		static_assert( g_max_texture_per_material < BIND_SLOT_TEXARR - BIND_SLOT_TEX, "an empty batch must fit one material" );
 		IGraphicContext                                       batch_context  = temp_context;
 		StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> *batch_instance = &instance;
+		StructuredBufferTypeProxy<Graphics::SBs::VisibleSB>  *batch_visible  = &visible;
 		for ( size_t resolved = 0; resolved != idx; )
 		{
 		    if ( resolved != 0 )
@@ -287,9 +291,11 @@ namespace Engine
 		        auto batch_token = SingletonSpinLock::GetInstance().Lock( m_instance_pool_ticket_ );
 		        m_instance_pool_.advance();
 		        batch_instance = &m_instance_pool_.get();
+		        m_visible_pool_.advance();
+		        batch_visible = &m_visible_pool_.get();
 		    }
 
-		    const size_t drawn = DrawPhase_MultiThread( dt, shader_bypass, idx, resolved, *batch_instance, shader, mesh, &batch_context, instances, texture_pairs );
+		    const size_t drawn = DrawPhase_MultiThread( dt, shader_bypass, idx, resolved, *batch_instance, *batch_visible, shader, mesh, &batch_context, instances, texture_pairs );
 		    if ( drawn == 0 )
 		    {
 		        __fastfail( FAST_FAIL_INVALID_ARG ); // cannot happen (static_assert above); it would loop forever
@@ -335,6 +341,7 @@ namespace Engine
 		size_t                                                instance_count,
 		size_t                                                instance_resolved,
 		StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> &instance_buffer,
+		StructuredBufferTypeProxy<Graphics::SBs::VisibleSB>  &visible_buffer,
 		const Resources::Shader                              *shader,
 		const Resources::Mesh                                *mesh,
 		const IGraphicContext               *context,
@@ -456,6 +463,18 @@ namespace Engine
 			}
 			instance_buffer.TransitionToSRV(context);
 			instance_buffer.CopySRVHeap(context);
+
+	        // The batch's visible list: row k reads instance k of the batch's buffer, with the texture slots set above.
+	        const size_t rows = block != 0 ? block : instance_to_resolve;
+	        aligned_vector<Graphics::SBs::VisibleSB> visible( rows );
+	        for ( size_t k = 0; k < rows; ++k )
+	        {
+	            const Graphics::SBs::InstanceSB &sb = block != 0 ? instances[ instance_resolved ][ k ] : *instances[ instance_resolved + k ];
+	            visible[ k ] = Graphics::SBs::VisibleSB( sb, static_cast<uint32_t>( k ) );
+	        }
+	        visible_buffer.SetData( context, static_cast<UINT>( rows ), visible.data() );
+	        visible_buffer.TransitionToSRV( context );
+	        visible_buffer.CopySRVHeap( context );
 			
 			for ( size_t j = 0; j < std::size( assigned_texture ); ++j )
             {
@@ -494,6 +513,7 @@ namespace Engine
 			gi.Draw( context, mesh, static_cast<UINT>( block != 0 ? block : instance_to_resolve ), instance_resolved );
 			
 			instance_buffer.TransitionCommon(context);
+			visible_buffer.TransitionCommon(context);
 			return instance_to_resolve;
 		}
 	}

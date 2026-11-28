@@ -10,7 +10,7 @@ PixelInputType vs_main(VertexInputType input, uint instanceId : SV_InstanceID)
 	output.tangent  = input.tangent;
 	output.binormal = input.binormal;
 
-    if (INST_BONE_FLAG(bufInstance, instanceId) && !INST_NO_ANIM(bufInstance, instanceId))
+    if (INST_BONE_FLAG(bufInstance, VIS_INSTANCE(instanceId)) && !INST_NO_ANIM(bufInstance, VIS_INSTANCE(instanceId)))
 	{
 		matrix animation_transform = (matrix)0;
 
@@ -20,9 +20,9 @@ PixelInputType vs_main(VertexInputType input, uint instanceId : SV_InstanceID)
 			const float  weight     = input.bone_element.boneWeight[i];
 			const matrix transform  = LoadAnimation
 					(
-					 INST_ANIM_IDX(bufInstance, instanceId),
-					 INST_ANIM_FRAME(bufInstance, instanceId),
-					 INST_ANIM_DURATION(bufInstance, instanceId),
+					 INST_ANIM_IDX(bufInstance, VIS_INSTANCE(instanceId)),
+					 INST_ANIM_FRAME(bufInstance, VIS_INSTANCE(instanceId)),
+					 INST_ANIM_DURATION(bufInstance, VIS_INSTANCE(instanceId)),
 					 bone_index
 					);
 
@@ -36,7 +36,7 @@ PixelInputType vs_main(VertexInputType input, uint instanceId : SV_InstanceID)
 		output.binormal = mul(input.binormal, (float3x3)animation_transform);
 	}
 
-    const matrix world = INST_WORLD(bufInstance, instanceId);
+    const matrix world = INST_WORLD(bufInstance, VIS_INSTANCE(instanceId));
 	output.scale       = GetScale(world);
 
 	// Calculate the position of the vertex against the world, view, and
@@ -93,7 +93,7 @@ PixelInputType vs_main(VertexInputType input, uint instanceId : SV_InstanceID)
 	output.refraction = mul(output.position, vpw);
 
 	output.clipSpacePosZ = output.position.z;
-    output.clipPlane = dot(mul(input.position, world), INST_CLIP_PLANE(bufInstance, instanceId));
+    output.clipPlane = dot(mul(input.position, world), INST_CLIP_PLANE(bufInstance, VIS_INSTANCE(instanceId)));
 
 	output.instanceId = instanceId;
 

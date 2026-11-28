@@ -15,31 +15,31 @@ DeferredOutput ps_main(PixelInputType input)
     const float3 N = normalize(input.normal);
     float4 worldNormal = float4(N, 1.f);
     float4 baseColor = input.color;
-    float specular = INST_SPECULAR(bufInstance, input.instanceId);
+    float specular = INST_SPECULAR(bufInstance, VIS_INSTANCE(input.instanceId));
     float metallic = 0.f;
     float roughness = 0.f;
     float ao = 1.f;
     
-    if (INST_REPEAT_TEX(bufInstance, input.instanceId) == true)
+    if (INST_REPEAT_TEX(bufInstance, VIS_INSTANCE(input.instanceId)) == true)
     {
         const float2 scaleWiseTex = input.tex * input.scale.xy;
         const float2 repeatTex = frac(scaleWiseTex);
         input.tex = repeatTex;
     }
     
-    if (INST_TEX_SLOT0_ENABLE(bufInstance, input.instanceId) == true)
+    if (VIS_TEX_SLOT_ENABLE(input.instanceId, 0) == true)
     {
-        const float3 localNormal = BiasX2(Sample(PSSampler, input.tex, INST_TEX_SLOT0(bufInstance, input.instanceId)).rgb);
+        const float3 localNormal = BiasX2(Sample(PSSampler, input.tex, VIS_TEX_SLOT(input.instanceId, 0)).rgb);
         worldNormal = float4(PeturbNormal(localNormal, input.worldPosition.xyz, N, input.tex), 1.f);
     }
     
-    if (INST_TEX_SLOT1_ENABLE(bufInstance, input.instanceId) == true)
+    if (VIS_TEX_SLOT_ENABLE(input.instanceId, 1) == true)
     {
-        baseColor = Sample(PSSampler, input.tex, INST_TEX_SLOT1(bufInstance, input.instanceId));
+        baseColor = Sample(PSSampler, input.tex, VIS_TEX_SLOT(input.instanceId, 1));
     }
-    if (INST_TEX_SLOT2_ENABLE(bufInstance, input.instanceId) == true)
+    if (VIS_TEX_SLOT_ENABLE(input.instanceId, 2) == true)
     {
-        float4 mra = Sample(PSSampler, input.tex, INST_TEX_SLOT2(bufInstance, input.instanceId));
+        float4 mra = Sample(PSSampler, input.tex, VIS_TEX_SLOT(input.instanceId, 2));
         metallic = mra.r;
         roughness = mra.g;
         ao = mra.b;

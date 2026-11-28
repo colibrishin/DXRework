@@ -28,6 +28,7 @@ namespace Engine
         {
             m_local_param_pool_     = std::move( other.m_local_param_pool_ );
             m_instance_pool_        = std::move( other.m_instance_pool_ );
+            m_visible_pool_         = std::move( other.m_visible_pool_ );
             m_heaps_                = std::move( m_heaps_ );
             m_used_shader_textures_ = std::move( m_used_shader_textures_ );
         }
@@ -41,6 +42,7 @@ namespace Engine
 
             m_local_param_pool_     = std::move( other.m_local_param_pool_ );
             m_instance_pool_        = std::move( other.m_instance_pool_ );
+            m_visible_pool_         = std::move( other.m_visible_pool_ );
             m_heaps_                = std::move( m_heaps_ );
             m_used_shader_textures_ = std::move( m_used_shader_textures_ );
 
@@ -93,6 +95,7 @@ namespace Engine
                                            size_t                                                instance_count,
                                            size_t                                                instance_resolved,
                                            StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> &instance_buffer,
+                                           StructuredBufferTypeProxy<Graphics::SBs::VisibleSB>  &visible_buffer,
                                            const Resources::Shader                              *shader,
                                            const Resources::Mesh                                *mesh,
                                            const IGraphicContext               *context,
@@ -112,6 +115,7 @@ namespace Engine
 
 		StructuredBufferMemoryPool<Graphics::SBs::LocalParamSB> m_local_param_pool_{};
 		StructuredBufferMemoryPool<Graphics::SBs::InstanceSB> m_instance_pool_{};
+		StructuredBufferMemoryPool<Graphics::SBs::VisibleSB> m_visible_pool_{}; // advanced with m_instance_pool_
 		tbb::concurrent_vector<Unique<IHeapBase>> m_heaps_{};
 		std::vector<const Resources::Texture*> m_used_shader_textures_{};
 	};

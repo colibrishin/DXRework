@@ -13,15 +13,15 @@ float4 ps_main(PixelInputType input) : SV_TARGET
 
     float4 normalMap = float4(0.f, 0.f, 0.f, 0.f);
 	
-    if (INST_TEX_SLOT0_ENABLE(bufInstance, input.instanceId) == true)
+    if (VIS_TEX_SLOT_ENABLE(input.instanceId, 0) == true)
     {
-        normalMap = Sample(PSSampler, input.tex, INST_TEX_SLOT0(bufInstance, input.instanceId));
+        normalMap = Sample(PSSampler, input.tex, VIS_TEX_SLOT(input.instanceId, 0));
     }
 	
 	float3 normal    = (normalMap.xyz * 2.0f) - 1.0f;
 
-    reflectTex += normal.xy * INST_REFLECT_SCL(bufInstance, input.instanceId);
-    refractTex += normal.xy * INST_REFRACT_SCL(bufInstance, input.instanceId);
+    reflectTex += normal.xy * INST_REFLECT_SCL(bufInstance, VIS_INSTANCE(input.instanceId));
+    refractTex += normal.xy * INST_REFRACT_SCL(bufInstance, VIS_INSTANCE(input.instanceId));
 
 	const float4 reflectColor = texRendered.Sample(PSSampler, reflectTex);
 	const float4 refractColor = texRendered.Sample(PSSampler, refractTex);

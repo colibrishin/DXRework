@@ -90,5 +90,34 @@ namespace Engine
                 SetParam<int>( 10 + g_max_texture_per_material + offset, true );
 			}
 		};
+
+		// One row of a raster batch's visible list (bufVisible): which instance the draw's instance reads and the material
+		// texture slots the batch bound for it. The shaders read the slots here, not from the instance.
+		struct ENGINE_CORE_API VisibleSB
+		{
+			SB_T( static_cast<eSBType>( g_visible_list_slot ) )
+
+			uint32_t instance = 0; // bits 0-23: index into bufInstance; bit 24 + n: texture n enabled
+			uint32_t slots    = 0; // bits 4n..4n+3: bind slot of texture n
+
+			VisibleSB() = default;
+
+			VisibleSB( const InstanceSB& sb, const uint32_t index )
+				: instance( index )
+			{
+				static_assert( g_max_texture_per_material <= 8 && BIND_SLOT_TEXARR - BIND_SLOT_TEX <= 16, "a row packs 8 slots of 4 bits" );
+				assert( index < ( 1u << 24 ) );
+				for ( UINT n = 0; n < g_max_texture_per_material; ++n )
+				{
+					const int slot   = sb.GetParam<int>( 10 + n );
+					const int enable = sb.GetParam<int>( 10 + g_max_texture_per_material + n );
+					// What SetTextureSlot writes (and materials serialize): packing keeps exactly these.
+					assert( enable == 0 || enable == 1 );
+					assert( enable == 0 || ( slot >= 0 && slot < 16 ) );
+					instance |= static_cast<uint32_t>( enable != 0 ) << ( 24 + n );
+					slots |= ( static_cast<uint32_t>( slot ) & 0xF ) << ( 4 * n );
+				}
+			}
+		};
 	}
 }

@@ -3,11 +3,11 @@
 
 float4 SampleAtlas(in uint instance, in float2 texCoord)
 {
-#define PARAM_ANIM_IDX bufInstance[instance].iParam[0].y
-#define PARAM_ATLAS_X bufInstance[instance].iParam[0].w
-#define PARAM_ATLAS_Y bufInstance[instance].iParam[1].x
-#define PARAM_ATLAS_W bufInstance[instance].iParam[1].y
-#define PARAM_ATLAS_H bufInstance[instance].iParam[1].z
+#define PARAM_ANIM_IDX bufInstance[VIS_INSTANCE(instance)].iParam[0].y
+#define PARAM_ATLAS_X bufInstance[VIS_INSTANCE(instance)].iParam[0].w
+#define PARAM_ATLAS_Y bufInstance[VIS_INSTANCE(instance)].iParam[1].x
+#define PARAM_ATLAS_W bufInstance[VIS_INSTANCE(instance)].iParam[1].y
+#define PARAM_ATLAS_H bufInstance[VIS_INSTANCE(instance)].iParam[1].z
 
   // Change texture coordination to atlas coordination
   uint width, height, depth, numMips;
