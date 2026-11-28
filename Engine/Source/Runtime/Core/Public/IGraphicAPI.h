@@ -1172,6 +1172,9 @@ namespace Engine
 		virtual void SetData(const IGraphicContext* context, const UINT size, const void* src_data, const size_t stride, const bool uav) = 0;
 		virtual void SetDataContainer(const IGraphicContext* context, const UINT size, const void* const* container_ptr, const size_t stride) = 0;
 		virtual void SetDataPointerContainer(const IGraphicContext* context, const UINT size, const void* const* container_ptr, const size_t stride) = 0;
+		// Keeps the buffer at least capacity elements large (a new buffer's elements are undefined until written) and copies
+		// *src_ptr[i] into element indices[i]; indices ascend.
+		virtual void SetElements(const IGraphicContext* context, const UINT capacity, const UINT count, const UINT* indices, const void* const* src_ptr, const size_t stride, const bool uav) = 0;
 		virtual void GetData(const IGraphicContext* context, const UINT size, void* dst_ptr, const size_t stride) = 0;
 		// Records a copy of the first size elements into a readback buffer of the frame being recorded, without waiting.
 		// tag (not 0) names the copy. Skipped (returns false) when that buffer is still in use.
@@ -1234,6 +1237,10 @@ namespace Engine
 		void SetDataPointerContainer(const IGraphicContext* context, const UINT size, const void* const* container_ptr, const size_t stride) const
 		{
 			if (m_base_) m_base_->SetDataPointerContainer(context, size, container_ptr, stride);
+		}
+		void SetElements(const IGraphicContext* context, const UINT capacity, const UINT count, const UINT* indices, const void* const* src_ptr, const size_t stride, const bool uav) const
+		{
+			if (m_base_) m_base_->SetElements(context, capacity, count, indices, src_ptr, stride, uav);
 		}
 		void GetData(const IGraphicContext* context, const UINT size, void* dst_ptr, const size_t stride) const
 		{
@@ -1335,6 +1342,12 @@ namespace Engine
 		{
 			if (!m_base_) return;
 			m_base_->SetDataPointerContainer(context, size, reinterpret_cast<const void* const*>(container_ptr), sizeof(T));
+		}
+
+		void SetElements(const IGraphicContext* context, const UINT capacity, const UINT count, const UINT* indices, const T* const* container_ptr)
+		{
+			if (!m_base_) return;
+			m_base_->SetElements(context, capacity, count, indices, reinterpret_cast<const void* const*>(container_ptr), sizeof(T), is_uav_sb<T>::value || is_client_uav_sb<T>::value);
 		}
 
 		void GetData(const IGraphicContext* context, const UINT size, T* dst_ptr)

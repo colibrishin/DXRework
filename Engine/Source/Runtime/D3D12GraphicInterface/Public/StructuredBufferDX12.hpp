@@ -27,6 +27,7 @@ namespace Engine::Graphics
 		void SetData(const IGraphicContext* context, UINT size, const void* src_ptr, const size_t stride, const bool uav) override;
 		void SetDataContainer(const IGraphicContext* context, UINT size, const void* const* src_ptr, const size_t stride) override;
 		void SetDataPointerContainer(const IGraphicContext* context, UINT size, const void* const* src_ptr, const size_t stride) override;
+		void SetElements(const IGraphicContext* context, UINT capacity, UINT count, const UINT* indices, const void* const* src_ptr, const size_t stride, const bool uav) override;
 		void GetData(const IGraphicContext* context, UINT size, void* dst_ptr, const size_t stride) override;
 		bool RequestData(const IGraphicContext* context, UINT size, size_t stride, uint64_t tag) override;
 		uint64_t ReadyData() override;

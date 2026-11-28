@@ -380,6 +380,7 @@ namespace Engine
             std::array<const void*, g_max_texture_per_material + 2> textures{};
             size_t                      slot = 0;
             Graphics::SBs::InstanceSB*  sb   = nullptr;
+            uint32_t                    gpu  = UINT32_MAX; // sb's index in m_instance_generated_ (and the GPU buffer)
 
             BucketKey Key() const
             {
@@ -425,7 +426,14 @@ namespace Engine
         std::map<BucketKey, std::vector<std::pair<GlobalEntityID, size_t>>> owners; // per list: (component, entry)
         std::unordered_map<const Abstracts::Resource*, Users>               users;
         size_t                                                              visible_proxies = 0;
-        aligned_vector<Graphics::SBs::InstanceSB*>                          free_buffers;
+        std::vector<uint32_t>                                               free_buffers; // indices of sbs
+        // GPU copy of the instances (when kept): written since the last upload, by index; elements of the buffer.
+        std::vector<uint8_t>                                                dirty;
+        size_t                                                              capacity = 0;
+        // KOLIBRI_INSTANCE_CHECK: what the GPU buffer should hold, per readback tag; uploaded at least once, by index.
+        std::map<uint64_t, std::vector<Graphics::SBs::InstanceSB>>          check_snapshots;
+        std::vector<uint8_t>                                                uploaded;
+        uint64_t                                                            check_tag = 0;
         std::unique_ptr<ChangeCollector>                                    collector;
         std::vector<ChangeEvent>                                            events;
         std::unordered_set<GlobalEntityID>                                  relist; // components
@@ -631,7 +639,7 @@ namespace Engine
             while ( !proxy.entries.empty() )
             {
                 RemoveEntry( table, render_map, component, proxy.entries.back() );
-                table.free_buffers.push_back( proxy.entries.back().sb );
+                table.free_buffers.push_back( proxy.entries.back().gpu );
                 proxy.entries.pop_back();
             }
             proxy.shape.reset();
@@ -670,11 +678,12 @@ namespace Engine
             }
         }
 
-        void WriteValues( const ProxyTable::Desired& d )
+        void WriteValues( const ProxyTable::Desired& d, std::vector<uint8_t>& dirty )
         {
             for ( size_t j = 0; j < d.proxy->entries.size(); ++j )
             {
                 Graphics::SBs::InstanceSB* sb = d.proxy->entries[ j ].sb;
+                dirty[ d.proxy->entries[ j ].gpu ] = 1;
                 ResetBuffer( sb );
                 sb->SetParam( 0, d.world );
                 d.resolved->meshes[ j ].material->GetPrimitive().Apply( *sb );
@@ -753,11 +762,13 @@ namespace Engine
             entry.mesh                = mesh.mesh;
             entry.material            = mesh.material;
             entry.textures            = TexturesOf( *d.resolved, mesh );
-            entry.sb                  = TakeBuffer();
+            entry.gpu                 = TakeBuffer();
+            entry.sb                  = m_instance_generated_[ entry.gpu ];
 
             InstancePair pair;
             pair.object   = d.object;
             pair.instance = entry.sb;
+            pair.gpuIndex = m_keep_gpu_ ? entry.gpu : UINT32_MAX;
             for ( size_t idx = 0; idx < mesh.textures.size(); ++idx )
             {
                 pair.textures[ idx ] = mesh.textures[ idx ];
@@ -778,7 +789,7 @@ namespace Engine
         {
             for ( const ProxyTable::Entry& entry : proxy.entries )
             {
-                m_proxy_->free_buffers.push_back( entry.sb );
+                m_proxy_->free_buffers.push_back( entry.gpu );
             }
         }
         m_proxy_->proxies.clear();
@@ -789,17 +800,134 @@ namespace Engine
         m_proxy_->scene_id        = 0;
     }
 
-    Graphics::SBs::InstanceSB* ModelRendererRenderInstanceTask::TakeBuffer()
+    uint32_t ModelRendererRenderInstanceTask::TakeBuffer()
     {
         if ( !m_proxy_->free_buffers.empty() )
         {
-            Graphics::SBs::InstanceSB* sb = m_proxy_->free_buffers.back();
+            const uint32_t index = m_proxy_->free_buffers.back();
             m_proxy_->free_buffers.pop_back();
-            return sb;
+            return index;
         }
         SpinLockToken token = SingletonSpinLock::GetInstance().Lock( m_instance_ticket_ );
         m_used_count_       = m_allocation_count_; // the per-frame path's buffers are not used in this mode
-        return GetInstanceLocked();
+        GetInstanceLocked();                       // appended to m_instance_generated_
+        return static_cast<uint32_t>( m_allocation_count_ - 1 );
+    }
+
+    namespace
+    {
+        // Whether two instances match outside the texture slots (i[10..25]): the passes write those into the CPU
+        // instance after it was uploaded, and the shaders read them from the visible list.
+        bool SameOutsideSlots( const Graphics::SBs::InstanceSB& a, const Graphics::SBs::InstanceSB& b )
+        {
+            constexpr size_t slots_begin = 32 * sizeof( float ) + 10 * sizeof( int );
+            constexpr size_t slots_end   = 32 * sizeof( float ) + 26 * sizeof( int );
+            const auto*      pa          = reinterpret_cast<const char*>( &a );
+            const auto*      pb          = reinterpret_cast<const char*>( &b );
+            return std::memcmp( pa, pb, slots_begin ) == 0 &&
+                   std::memcmp( pa + slots_end, pb + slots_end, sizeof( a ) - slots_end ) == 0;
+        }
+    }
+
+    // Copies the instances written since the last call into m_gpu_instances_, in a list of its own that is submitted
+    // before the lists of the passes recorded after it (Renderer::PreRender runs this task before the passes; a pass
+    // recorded earlier in the frame still draws last frame's instances, which the buffer holds until this copy runs).
+    void ModelRendererRenderInstanceTask::UploadInstances()
+    {
+        ProxyTable&   table = *m_proxy_;
+        const size_t  count = m_allocation_count_;
+        const bool    s_check = m_check_gpu_;
+
+        if ( count >= ( size_t{ 1 } << 24 ) )
+        {
+            __fastfail( FAST_FAIL_INVALID_ARG ); // visible list rows hold a 24-bit index (VisibleSB)
+        }
+        table.dirty.resize( count, 0 );
+        if ( table.capacity < count )
+        {
+            // A new buffer: every element again.
+            table.capacity = (std::max)( { count, table.capacity * 2, size_t{ 1024 } } );
+            std::ranges::fill( table.dirty, uint8_t{ 1 } );
+        }
+
+        std::vector<UINT>                              indices;
+        std::vector<const Graphics::SBs::InstanceSB*>  sources;
+        for ( size_t i = 0; i < count; ++i )
+        {
+            if ( table.dirty[ i ] )
+            {
+                table.dirty[ i ] = 0;
+                indices.push_back( static_cast<UINT>( i ) );
+                sources.push_back( m_instance_generated_[ i ] );
+            }
+        }
+
+        if ( s_check )
+        {
+            table.uploaded.resize( count, 0 );
+            for ( const UINT i : indices )
+            {
+                table.uploaded[ i ] = 1;
+            }
+            if ( const uint64_t tag = m_gpu_instances_.ReadyData() )
+            {
+                if ( const auto it = table.check_snapshots.find( tag ); it != table.check_snapshots.end() )
+                {
+                    std::vector<Graphics::SBs::InstanceSB> gpu( it->second.size() );
+                    m_gpu_instances_.ReadData( tag, static_cast<UINT>( gpu.size() ), gpu.data() );
+                    size_t differ = 0, compared = 0;
+                    for ( size_t i = 0; i < gpu.size(); ++i )
+                    {
+                        if ( i < table.uploaded.size() && table.uploaded[ i ] )
+                        {
+                            ++compared;
+                            differ += SameOutsideSlots( gpu[ i ], it->second[ i ] ) ? 0 : 1;
+                        }
+                    }
+                    char line[ 160 ];
+                    sprintf_s( line, "KOLIBRI instance check %llu: %zu of %zu differ\n", static_cast<unsigned long long>( tag ),
+                               differ, compared );
+                    OutputDebugStringA( line );
+                    if ( differ != 0 )
+                    {
+                        FILE* f = nullptr;
+                        if ( fopen_s( &f, "instancecheck.txt", "a" ) == 0 && f )
+                        {
+                            fputs( line, f );
+                            fclose( f );
+                        }
+                    }
+                }
+                std::erase_if( table.check_snapshots, [ tag ]( const auto& p ) { return p.first <= tag; } );
+            }
+        }
+        const bool request = s_check && ++table.check_tag % 30 == 0; // a tag per frame, a readback every 30
+
+        if ( indices.empty() && !request )
+        {
+            return;
+        }
+
+        IGraphicAPI& gi = g_graphic_accessor.GetInterface();
+        if ( !m_gpu_instances_ )
+        {
+            m_gpu_instances_ = gi.GetStructuredBuffer<Graphics::SBs::InstanceSB>();
+        }
+        const IGraphicContextImpl& context   = gi.GetNewContext( 0, false, L"Instance Upload" );
+        const IGraphicContext&     primitive = context.GetPointers();
+        primitive.commandList->SoftReset();
+        m_gpu_instances_.SetElements( &primitive, static_cast<UINT>( table.capacity ), static_cast<UINT>( indices.size() ),
+                                      indices.data(), sources.data() );
+        if ( request && m_gpu_instances_.RequestData( &primitive, static_cast<UINT>( count ), table.check_tag ) )
+        {
+            std::vector<Graphics::SBs::InstanceSB>& snapshot = table.check_snapshots[ table.check_tag ];
+            snapshot.resize( count );
+            for ( size_t i = 0; i < count; ++i )
+            {
+                snapshot[ i ] = *m_instance_generated_[ i ];
+            }
+        }
+        primitive.commandList->FlagReady();
     }
 
     void ModelRendererRenderInstanceTask::RunProxies( const Scene& scene, RenderMap* render_map, const size_t map_size )
@@ -963,11 +1091,12 @@ namespace Engine
                 ApplyDesired( render_map, &d );
             }
         }
+        table.dirty.resize( m_allocation_count_, 0 ); // written in parallel below, one element per buffer
         tbb::parallel_for( size_t{ 0 }, desired.size(), [ & ]( const size_t i )
         {
             if ( desired[ i ].visible )
             {
-                WriteValues( desired[ i ] );
+                WriteValues( desired[ i ], table.dirty );
             }
         } );
 
@@ -1012,6 +1141,7 @@ namespace Engine
                     for ( const ProxyTable::Entry& entry : proxy.entries )
                     {
                         entry.sb->SetParam( 0, world );
+                        table.dirty[ entry.gpu ] = 1;
                     }
                 }
             } );
@@ -1033,6 +1163,11 @@ namespace Engine
             {
                 render_map[ i ].erase( Components::ModelRenderer::StaticTypeHash() );
             }
+        }
+
+        if ( m_keep_gpu_ )
+        {
+            UploadInstances();
         }
     }
 
@@ -1129,28 +1264,40 @@ namespace Engine
     }
     namespace
     {
-        // KOLIBRI_RENDER_LEGACY=1 keeps the per-frame rebuild (read in every build: it is the rollback switch).
-        bool LegacyRequested()
+        bool SwitchOn( const char* name )
         {
             char*  value  = nullptr;
             size_t length = 0;
-            bool   legacy = false;
-            if ( _dupenv_s( &value, &length, "KOLIBRI_RENDER_LEGACY" ) == 0 && value )
+            bool   on     = false;
+            if ( _dupenv_s( &value, &length, name ) == 0 && value )
             {
-                legacy = value[ 0 ] == '1';
+                on = value[ 0 ] == '1';
                 free( value );
             }
-            return legacy;
+            return on;
+        }
+
+        // KOLIBRI_RENDER_LEGACY=1 keeps the per-frame rebuild (read in every build: it is the rollback switch).
+        bool LegacyRequested()
+        {
+            return SwitchOn( "KOLIBRI_RENDER_LEGACY" );
         }
     }
 
     ModelRendererRenderInstanceTask::ModelRendererRenderInstanceTask()
         : m_instance_ticket_( SingletonSpinLock::GetInstance().Register() ),
           m_legacy_( LegacyRequested() ),
+          // KOLIBRI_INSTANCE_LEGACY=1: the passes upload the instances with every batch, as before (rollback switch).
+          m_keep_gpu_( !m_legacy_ && !SwitchOn( "KOLIBRI_INSTANCE_LEGACY" ) ),
+          m_check_gpu_( m_keep_gpu_ && SwitchOn( "KOLIBRI_INSTANCE_CHECK" ) ),
           m_proxy_( std::make_unique<ProxyTable>() )
     {
         OutputDebugStringA( m_legacy_ ? "KOLIBRI render: per-frame instance build (KOLIBRI_RENDER_LEGACY)\n"
                                       : "KOLIBRI render: persistent instance list\n" );
+        if ( m_keep_gpu_ )
+        {
+            OutputDebugStringA( "KOLIBRI render: instances kept in a GPU buffer\n" );
+        }
     }
 
     ModelRendererRenderInstanceTask::~ModelRendererRenderInstanceTask()

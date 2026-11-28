@@ -275,6 +275,60 @@ void Engine::Graphics::D3D12StructuredBufferTypeless::SetDataPointerContainer(
 	m_current_state_ = D3D12_RESOURCE_STATE_COMMON;
 }
 
+void Engine::Graphics::D3D12StructuredBufferTypeless::SetElements(
+	const IGraphicContext* context, const UINT capacity, const UINT count, const UINT* indices, const void* const* src_ptr,
+	const size_t stride, const bool uav
+)
+{
+	auto* cmd = static_cast<CommandPair*>(context->commandList);
+
+	if (m_size_ < capacity)
+	{
+		Create(context, capacity, nullptr, stride, uav);
+	}
+
+	if (count == 0)
+	{
+		return;
+	}
+
+	char* data = nullptr;
+	ID3D12Resource* upload = UploadBuffer(count, stride);
+
+	DX::ThrowIfFailed(upload->Map(0, nullptr, reinterpret_cast<void**>(&data)));
+
+	for (UINT i = 0; i < count; ++i)
+	{
+		SIMDExtension::_mm256_memcpy(data + (i * stride), *(src_ptr + i), stride);
+	}
+
+	upload->Unmap(0, nullptr);
+
+	// One copy per run of consecutive elements.
+	for (UINT i = 0; i < count;)
+	{
+		assert(indices[i] < m_size_ && (i == 0 || indices[i - 1] < indices[i]));
+		UINT end = i + 1;
+		while (end < count && indices[end] == indices[end - 1] + 1)
+		{
+			++end;
+		}
+		cmd->GetList4()->CopyBufferRegion(m_buffer_.Get(), static_cast<UINT64>(indices[i]) * stride, upload,
+		                                   static_cast<UINT64>(i) * stride, static_cast<UINT64>(end - i) * stride);
+		i = end;
+	}
+
+	const auto& common_transition = CD3DX12_RESOURCE_BARRIER::Transition
+	(
+		m_buffer_.Get(),
+		D3D12_RESOURCE_STATE_COPY_DEST,
+		D3D12_RESOURCE_STATE_COMMON
+	);
+
+	cmd->GetList4()->ResourceBarrier(1, &common_transition);
+	m_current_state_ = D3D12_RESOURCE_STATE_COMMON;
+}
+
 void Engine::Graphics::D3D12StructuredBufferTypeless::GetData(const IGraphicContext* context, UINT size, void* dst_ptr, const size_t stride)
 {
 	auto* cmd = reinterpret_cast<CommandPair*>(context->commandList);

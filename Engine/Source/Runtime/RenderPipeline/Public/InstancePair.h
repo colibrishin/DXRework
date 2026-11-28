@@ -12,5 +12,8 @@ namespace Engine
         // Non-zero: instance points at this many contiguous instances that share the object and textures (a particle
         // emitter), drawn by this one entry.
         size_t                                                                                  instanceCount = 0;
+        // The instance's element in the renderer's GPU instance buffer (Renderer::GetInstanceBuffer), UINT32_MAX when it
+        // has none (the passes then upload *instance with the batch).
+        uint32_t                                                                                gpuIndex = UINT32_MAX;
     };
 } // namespace Engine

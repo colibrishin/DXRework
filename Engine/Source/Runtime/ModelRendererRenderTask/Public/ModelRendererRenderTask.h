@@ -42,7 +42,8 @@ namespace Engine
         void                       RunProxies( const Scene& scene, RenderMap* render_map, size_t map_size );
         void                       ClearProxies( RenderMap* render_map, size_t map_size );
         void                       ApplyDesired( RenderMap* render_map, void* desired ); // ProxyTable::Desired
-        Graphics::SBs::InstanceSB* TakeBuffer();
+        uint32_t                   TakeBuffer(); // index into m_instance_generated_
+        void                       UploadInstances();
 
     public:
         SpinLockTicket m_instance_ticket_;
@@ -52,6 +53,9 @@ namespace Engine
 
     private:
         bool                        m_legacy_ = false;
+        bool                        m_keep_gpu_ = false; // the proxies' instances also stay in m_gpu_instances_
+        bool                        m_check_gpu_ = false; // KOLIBRI_INSTANCE_CHECK: compare m_gpu_instances_ with the CPU
         std::unique_ptr<ProxyTable> m_proxy_;
+        StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> m_gpu_instances_; // element i: m_instance_generated_[ i ]
     };
 }
