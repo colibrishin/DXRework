@@ -535,7 +535,9 @@ namespace Engine
 	};
 
 	constexpr UINT g_max_cb_slots = CB_TYPE_END;
-	constexpr UINT g_max_engine_texture_slots = RESERVED_USER_TEX_END;
+	// The visible list of a raster batch (bufVisible) follows the reserved textures.
+	constexpr UINT g_visible_list_slot = RESERVED_USER_TEX_END;
+	constexpr UINT g_max_engine_texture_slots = g_visible_list_slot + 1;
 	constexpr UINT g_max_uav_slots = SB_TYPE_UAV_END;
 	constexpr UINT g_max_sampler_slots = SAMPLER_END;
 	constexpr UINT g_total_engine_slots = g_max_engine_texture_slots + g_max_cb_slots + g_max_uav_slots;

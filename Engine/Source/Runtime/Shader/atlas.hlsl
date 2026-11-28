@@ -3,5 +3,5 @@
 
 float4 ps_main(in PixelInputType input) : SV_TARGET
 {
-    return SampleAtlas(bufInstance, input.instanceId, input.tex);
+    return SampleAtlas(bufInstance, VIS_INSTANCE(input.instanceId), input.tex);
 }

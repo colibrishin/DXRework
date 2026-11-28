@@ -3,6 +3,7 @@
 #include "Shader.h"
 #include "ShaderBase.h"
 #include "RenderPipeline.h"
+#include "Renderer.h"
 #include "Mesh.h"
 #include "AtlasAnimationTexture.h"
 #include "AnimationTexture.h"
@@ -10,6 +11,9 @@
 #include <vector>
 #include <tbb/parallel_for_each.h>
 #include "Texture2D.h"
+#if CFG_RAYTRACING
+#include "IRaytracingExtension.h"
+#endif
 
 Engine::DeferredRenderPassTask::DeferredRenderPassTask()
     : m_gi_ticket_( SingletonSpinLock::GetInstance().Register() ),
@@ -54,6 +58,14 @@ void Engine::DeferredRenderPassTask::Run(
         const Abstracts::Resource* rtv_ptrs[ g_deferred_count ];
         for ( size_t i = 0; i < g_deferred_count; ++i ) rtv_ptrs[ i ] = m_deferred_render_targets_raw_[ i ];
         gi.TransitToMultiple( &primitive, rtv_ptrs, g_deferred_count, BIND_TYPE_RTV );
+#if CFG_RAYTRACING
+        // Start from the ray traced depth (the clear stays if this frame was not traced): raster objects behind a ray
+        // traced surface fail the depth test, so the light pass keeps the ray traced pixel there.
+        if ( IRaytracingExtension& rgi = g_graphic_accessor.GetRaytracingInterface(); rgi.ShouldUseRaytracing() )
+        {
+            rgi.CopyRaytracingDepthTo( &primitive, m_deferred_depth_raw_ );
+        }
+#endif
         gi.TransitTo( &primitive, m_deferred_depth_raw_, BIND_TYPE_DSV );
         primitive.commandList->FlagReady();
     }
@@ -164,6 +176,7 @@ void Engine::DeferredRenderPassTask::Cleanup()
 
     m_local_param_pool_.reset();
     m_instance_pool_.reset();
+    m_visible_pool_.reset();
     m_heaps_.clear();
     std::ranges::fill( m_used_shader_textures_, nullptr );
 }
@@ -301,15 +314,19 @@ inline void Engine::DeferredRenderPassTask::StartPhase_MultiThread(
     auto instance_token = SingletonSpinLock::GetInstance().Lock( m_instance_pool_ticket_ );
     m_instance_pool_.advance();
     StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> &instance = m_instance_pool_.get();
+    m_visible_pool_.advance();
+    StructuredBufferTypeProxy<Graphics::SBs::VisibleSB> &visible = m_visible_pool_.get();
     instance_token.Release();
 
     aligned_vector<Graphics::SBs::InstanceSB *> instances;
     aligned_vector<TexturePair>                 texture_pairs;
+    aligned_vector<uint32_t>                    gpu_indices;
 
     if ( instance_pairs.size() > instances.size() )
     {
         instances.resize( instance_pairs.size() );
         texture_pairs.resize( instance_pairs.size() );
+        gpu_indices.resize( instance_pairs.size() );
     }
 
     size_t idx = 0;
@@ -317,12 +334,17 @@ inline void Engine::DeferredRenderPassTask::StartPhase_MultiThread(
     {
         instances[ idx ]     = instance_pair->instance;
         texture_pairs[ idx ] = TexturePair( &instance_pair->textures, &instance_pair->reservedTextures );
+        texture_pairs[ idx ].instanceCount = instance_pair->instanceCount;
+        gpu_indices[ idx ] = instance_pair->gpuIndex;
         ++idx;
     }
 
+    // Shared buffers (lights, light view-projections) are read by lists recorded in parallel, so they are not transitioned
+    // here: they stay COMMON, are promoted implicitly on read and decay when their ExecuteCommandLists
+    // finishes (this engine submits one list per call). A tracked state shared
+    // across lists raced and recorded barriers with matching states.
     for ( const StructuredBufferDecorator *additional_sb : additional_sbs )
     {
-        additional_sb->TransitionToSRV( &temp_context );
         additional_sb->CopySRVHeap( &temp_context );
     }
 
@@ -331,8 +353,11 @@ inline void Engine::DeferredRenderPassTask::StartPhase_MultiThread(
     // overwrote the earlier batch's instance data before the GPU copied it. Each further batch gets its own block and
     // instance buffer, with the pass bindings repeated.
     static_assert( g_max_texture_per_material < BIND_SLOT_TEXARR - BIND_SLOT_TEX, "an empty batch must fit one material" );
+    // Read by the batches whose instances all have an element in it (InstancePair::gpuIndex).
+    const StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> *kept_instances = Managers::Renderer::GetInstance().GetInstanceBuffer();
     IGraphicContext                                       batch_context  = temp_context;
     StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> *batch_instance = &instance;
+    StructuredBufferTypeProxy<Graphics::SBs::VisibleSB>  *batch_visible  = &visible;
     for ( size_t resolved = 0; resolved != idx; )
     {
         if ( resolved != 0 )
@@ -357,9 +382,11 @@ inline void Engine::DeferredRenderPassTask::StartPhase_MultiThread(
             auto batch_token = SingletonSpinLock::GetInstance().Lock( m_instance_pool_ticket_ );
             m_instance_pool_.advance();
             batch_instance = &m_instance_pool_.get();
+            m_visible_pool_.advance();
+            batch_visible = &m_visible_pool_.get();
         }
 
-        const size_t drawn = MaterialPass_Multithread( dt, shader_bypass, idx, resolved, *batch_instance, shader, mesh, &batch_context, instances, texture_pairs );
+        const size_t drawn = MaterialPass_Multithread( dt, shader_bypass, idx, resolved, *batch_instance, *batch_visible, kept_instances, shader, mesh, &batch_context, instances, texture_pairs, gpu_indices );
         if ( drawn == 0 )
         {
             __fastfail( FAST_FAIL_INVALID_ARG ); // cannot happen (static_assert above); it would loop forever
@@ -377,10 +404,6 @@ inline void Engine::DeferredRenderPassTask::StartPhase_MultiThread(
         func( &temp_context );
     }
 
-    for ( const StructuredBufferDecorator *additional_sb : additional_sbs )
-    {
-        additional_sb->TransitionCommon( &temp_context );
-    }
 
     sb.TransitionCommon( &temp_context );
     temp_context.commandList->FlagReady();
@@ -392,11 +415,14 @@ inline size_t Engine::DeferredRenderPassTask::MaterialPass_Multithread(
         size_t                                                instance_count,
         size_t                                                instance_resolved,
         StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> &instance_buffer,
+        StructuredBufferTypeProxy<Graphics::SBs::VisibleSB>  &visible_buffer,
+        const StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> *kept_instances,
         const Resources::Shader                              *shader,
         const Resources::Mesh                                *mesh,
         const IGraphicContext               *context,
         const aligned_vector<Graphics::SBs::InstanceSB *>    &instances,
-        const aligned_vector<TexturePair>                    &texture_pairs )
+        const aligned_vector<TexturePair>                    &texture_pairs,
+        const aligned_vector<uint32_t>                       &gpu_indices )
 {
     CheckSize<UINT>( instance_count, L"Warning: Renderer will take a lot of amount of instance buffers!" );
 
@@ -426,6 +452,18 @@ inline size_t Engine::DeferredRenderPassTask::MaterialPass_Multithread(
             }
 
             const TexturePair &pair                      = texture_pairs[ instance_resolved + instance_to_resolve ];
+            // A block of instances (InstancePair::instanceCount) is drawn by itself, from an empty batch.
+            if ( pair.instanceCount != 0 && instance_to_resolve != 0 )
+            {
+                break;
+            }
+            const auto set_texture_slot = [ &, first = instances[ instance_resolved + instance_to_resolve ] ]( const size_t i, const size_t slot )
+            {
+                for ( size_t n = 0; n < std::max<size_t>( pair.instanceCount, 1 ); ++n )
+                {
+                    first[ n ].SetTextureSlot( i, static_cast<int>( slot ) );
+                }
+            };
             // Reserved textures (bones, atlas) bind one texture per slot for the whole batch: an instance
             // with a different one, or one whose textures no longer fit, starts the next batch.
             bool reserved_conflict = false;
@@ -456,13 +494,13 @@ inline size_t Engine::DeferredRenderPassTask::MaterialPass_Multithread(
                              it != std::end( assigned_texture ) )
                         {
                             const size_t bind_slot = std::distance( std::begin( assigned_texture ), it );
-                            instances[ instance_resolved + instance_to_resolve ]->SetTextureSlot( i, bind_slot );
+                            set_texture_slot( i, bind_slot );
                         }
                         else
                         {
                             tex_bind_mask |= 1 << msb;
                             assigned_texture[ lsb ] = static_cast<Resources::Texture*>( pair.textures->at( i ).get() );
-                            instances[ instance_resolved + instance_to_resolve ]->SetTextureSlot( i, lsb );
+                            set_texture_slot( i, lsb );
                             --msb;
                             ++lsb;
                         }
@@ -478,13 +516,53 @@ inline size_t Engine::DeferredRenderPassTask::MaterialPass_Multithread(
                 }
 
                 instance_to_resolve++;
+                if ( pair.instanceCount != 0 )
+                {
+                    break; // the block fills the batch
+                }
             }
         }
 
-        instance_buffer.SetDataPointerContainer(
-                context, static_cast<UINT>( instance_to_resolve ), instances.data() + instance_resolved );
-        instance_buffer.TransitionToSRV( context );
-        instance_buffer.CopySRVHeap( context );
+        // A block uploads its contiguous instances; otherwise gather the batch's instances.
+        const size_t block = texture_pairs[ instance_resolved ].instanceCount;
+        const bool   kept  = kept_instances && block == 0 &&
+                           std::all_of( gpu_indices.begin() + instance_resolved,
+                                        gpu_indices.begin() + instance_resolved + instance_to_resolve,
+                                        []( const uint32_t i ) { return i != UINT32_MAX; } );
+        if ( kept )
+        {
+            // The instances are in the kept buffer already: the visible list points the rows at them.
+        }
+        else if ( block != 0 )
+        {
+            instance_buffer.SetData( context, static_cast<UINT>( block ), instances[ instance_resolved ] );
+        }
+        else
+        {
+            instance_buffer.SetDataPointerContainer( context, static_cast<UINT>( instance_to_resolve ), instances.data() + instance_resolved );
+        }
+        if ( kept )
+        {
+            kept_instances->CopySRVHeap( context ); // COMMON: promoted on read, not transitioned (shared by lists)
+        }
+        else
+        {
+            instance_buffer.TransitionToSRV( context );
+            instance_buffer.CopySRVHeap( context );
+        }
+
+        // The batch's visible list: row k reads its instance in the kept buffer, or instance k of the batch's own buffer,
+        // with the texture slots set above.
+        const size_t rows = block != 0 ? block : instance_to_resolve;
+        aligned_vector<Graphics::SBs::VisibleSB> visible( rows );
+        for ( size_t k = 0; k < rows; ++k )
+        {
+            const Graphics::SBs::InstanceSB &sb = block != 0 ? instances[ instance_resolved ][ k ] : *instances[ instance_resolved + k ];
+            visible[ k ] = Graphics::SBs::VisibleSB( sb, kept ? gpu_indices[ instance_resolved + k ] : static_cast<uint32_t>( k ) );
+        }
+        visible_buffer.SetData( context, static_cast<UINT>( rows ), visible.data() );
+        visible_buffer.TransitionToSRV( context );
+        visible_buffer.CopySRVHeap( context );
 
         for ( size_t j = 0; j < std::size( assigned_texture ); ++j )
         {
@@ -520,9 +598,10 @@ inline size_t Engine::DeferredRenderPassTask::MaterialPass_Multithread(
             }
         }
 
-        gi.Draw( context, static_cast<const Abstracts::Resource*>( mesh ), instance_to_resolve, instance_resolved );
+        gi.Draw( context, static_cast<const Abstracts::Resource*>( mesh ), static_cast<UINT>( block != 0 ? block : instance_to_resolve ), instance_resolved );
 
         instance_buffer.TransitionCommon( context );
+        visible_buffer.TransitionCommon( context );
         return instance_to_resolve;
     }
 }
@@ -576,9 +655,12 @@ inline void Engine::DeferredRenderPassTask::LightPass(
     m_instance_pool_.advance();
     StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> &instance = m_instance_pool_.get();
 
+    // Shared buffers (lights, light view-projections) are read by lists recorded in parallel, so they are not transitioned
+    // here: they stay COMMON, are promoted implicitly on read and decay when their ExecuteCommandLists
+    // finishes (this engine submits one list per call). A tracked state shared
+    // across lists raced and recorded barriers with matching states.
     for ( const StructuredBufferDecorator *additional_sb : additional_sbs )
     {
-        additional_sb->TransitionToSRV( &temp_context );
         additional_sb->CopySRVHeap( &temp_context );
     }
 
@@ -599,10 +681,6 @@ inline void Engine::DeferredRenderPassTask::LightPass(
         func( &temp_context );
     }
 
-    for ( const StructuredBufferDecorator *additional_sb : additional_sbs )
-    {
-        additional_sb->TransitionCommon( &temp_context );
-    }
 
     sb.TransitionCommon( &temp_context );
     const Abstracts::Resource* srv_ptrs[ g_deferred_count ];

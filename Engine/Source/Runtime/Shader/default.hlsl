@@ -8,7 +8,7 @@ float4 ps_main(PixelInputType input) : SV_TARGET
     float shadowFactor[MAX_NUM_LIGHTS];
     GetShadowFactor(input.worldPosition, input.clipSpacePosZ, shadowFactor);
 
-    if (INST_REPEAT_TEX(bufInstance, input.instanceId) == true)
+    if (INST_REPEAT_TEX(bufInstance, VIS_INSTANCE(input.instanceId)) == true)
     {
         const float2 scaleWiseTex = input.tex * input.scale.xy;
         const float2 repeatTex = frac(scaleWiseTex);
@@ -17,9 +17,9 @@ float4 ps_main(PixelInputType input) : SV_TARGET
     
     float4 textureColor = float4(0.f, 0.f, 0.f, 0.f);
     
-    if (INST_TEX_SLOT0_ENABLE(bufInstance, input.instanceId) == true)
+    if (VIS_TEX_SLOT_ENABLE(input.instanceId, 0) == true)
     {
-        textureColor = Sample(PSSampler, input.tex, INST_TEX_SLOT0(bufInstance, input.instanceId));
+        textureColor = Sample(PSSampler, input.tex, VIS_TEX_SLOT(input.instanceId, 0));
     }
         
     float lightIntensity[MAX_NUM_LIGHTS];

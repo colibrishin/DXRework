@@ -952,6 +952,8 @@ namespace Engine
             return static_cast<const T*>( GetNativeIndexBufferInternal() );
 		}
 	    [[nodiscard]] virtual uint64_t GetNativeIndexBufferGPUAddress() const = 0;
+	    // Index buffer the ray tracing hit shaders read (a shader resource, unlike the raster index buffer).
+	    [[nodiscard]] virtual uint64_t GetRaytracingIndexBufferGPUAddress() const { return GetNativeIndexBufferGPUAddress(); }
 	    [[nodiscard]] virtual uint64_t GetNativeVertexBufferGPUAddress() const = 0;
 
 	protected:
@@ -1170,7 +1172,17 @@ namespace Engine
 		virtual void SetData(const IGraphicContext* context, const UINT size, const void* src_data, const size_t stride, const bool uav) = 0;
 		virtual void SetDataContainer(const IGraphicContext* context, const UINT size, const void* const* container_ptr, const size_t stride) = 0;
 		virtual void SetDataPointerContainer(const IGraphicContext* context, const UINT size, const void* const* container_ptr, const size_t stride) = 0;
+		// Keeps the buffer at least capacity elements large (a new buffer's elements are undefined until written) and copies
+		// *src_ptr[i] into element indices[i]; indices ascend.
+		virtual void SetElements(const IGraphicContext* context, const UINT capacity, const UINT count, const UINT* indices, const void* const* src_ptr, const size_t stride, const bool uav) = 0;
 		virtual void GetData(const IGraphicContext* context, const UINT size, void* dst_ptr, const size_t stride) = 0;
+		// Records a copy of the first size elements into a readback buffer of the frame being recorded, without waiting.
+		// tag (not 0) names the copy. Skipped (returns false) when that buffer is still in use.
+		virtual bool RequestData(const IGraphicContext* context, const UINT size, const size_t stride, const uint64_t tag) = 0;
+		// The tag of the newest requested copy whose frame finished on the GPU, 0 if none since the last call; older
+		// copies are dropped. ReadData copies elements of that copy out.
+		virtual uint64_t ReadyData() = 0;
+		virtual void ReadData(const uint64_t tag, const UINT size, void* dst_ptr, const size_t stride) = 0;
 		virtual void Clear() = 0;
 
 		virtual void TransitionToSRV(const IGraphicContext* context) = 0;
@@ -1226,9 +1238,25 @@ namespace Engine
 		{
 			if (m_base_) m_base_->SetDataPointerContainer(context, size, container_ptr, stride);
 		}
+		void SetElements(const IGraphicContext* context, const UINT capacity, const UINT count, const UINT* indices, const void* const* src_ptr, const size_t stride, const bool uav) const
+		{
+			if (m_base_) m_base_->SetElements(context, capacity, count, indices, src_ptr, stride, uav);
+		}
 		void GetData(const IGraphicContext* context, const UINT size, void* dst_ptr, const size_t stride) const
 		{
 			if (m_base_) m_base_->GetData(context, size, dst_ptr, stride);
+		}
+		bool RequestData(const IGraphicContext* context, const UINT size, const size_t stride, const uint64_t tag) const
+		{
+			return m_base_ && m_base_->RequestData(context, size, stride, tag);
+		}
+		[[nodiscard]] uint64_t ReadyData() const
+		{
+			return m_base_ ? m_base_->ReadyData() : 0;
+		}
+		void ReadData(const uint64_t tag, const UINT size, void* dst_ptr, const size_t stride) const
+		{
+			if (m_base_) m_base_->ReadData(tag, size, dst_ptr, stride);
 		}
 		void Clear() const
 		{
@@ -1316,10 +1344,27 @@ namespace Engine
 			m_base_->SetDataPointerContainer(context, size, reinterpret_cast<const void* const*>(container_ptr), sizeof(T));
 		}
 
+		void SetElements(const IGraphicContext* context, const UINT capacity, const UINT count, const UINT* indices, const T* const* container_ptr)
+		{
+			if (!m_base_) return;
+			m_base_->SetElements(context, capacity, count, indices, reinterpret_cast<const void* const*>(container_ptr), sizeof(T), is_uav_sb<T>::value || is_client_uav_sb<T>::value);
+		}
+
 		void GetData(const IGraphicContext* context, const UINT size, T* dst_ptr)
 		{
 			if (!m_base_) return;
 			m_base_->GetData(context, size, dst_ptr, sizeof(T));
+		}
+
+		bool RequestData(const IGraphicContext* context, const UINT size, const uint64_t tag)
+		{
+			return m_base_ && m_base_->RequestData(context, size, sizeof(T), tag);
+		}
+
+		void ReadData(const uint64_t tag, const UINT size, T* dst_ptr)
+		{
+			if (!m_base_) return;
+			m_base_->ReadData(tag, size, dst_ptr, sizeof(T));
 		}
 		
 		void CopySRVHeap(const IGraphicContext* context) const override
@@ -1505,6 +1550,11 @@ namespace Engine
         Unique<GraphicMemoryPool> instanceDescPool;
         Unique<GraphicMemoryPool> resultPool;
         Unique<GraphicMemoryPool> scratchPool;
+
+        // Top level only: the instance descriptions the structure was last built from.
+        std::vector<uint8_t> builtInstances;
+        // Top level only: in-place updates since the last full build.
+        uint32_t updatesSinceBuild = 0;
 
         bool empty = true;
     };
