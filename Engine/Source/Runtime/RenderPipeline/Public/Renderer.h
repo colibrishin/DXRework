@@ -426,6 +426,16 @@ namespace Engine::Managers
 
 		[[nodiscard]] bool Ready() const;
 
+		// The GPU buffer a render instance task keeps its instances in (InstancePair::gpuIndex), nullptr if none.
+		void SetInstanceBuffer( const StructuredBufferTypeProxy<Graphics::SBs::InstanceSB>* buffer )
+		{
+			m_instance_buffer_ = buffer;
+		}
+		[[nodiscard]] const StructuredBufferTypeProxy<Graphics::SBs::InstanceSB>* GetInstanceBuffer() const
+		{
+			return m_instance_buffer_;
+		}
+
 	private:
 		friend struct SingletonDeleter;
 		friend class RayTracer;
@@ -435,6 +445,7 @@ namespace Engine::Managers
 		std::unordered_map<std::string_view, ContextSetupFunction> m_prerender_funcs_;
 		std::unordered_map<std::string_view, ContextSetupFunction> m_postrender_funcs_;
 		aligned_vector<const StructuredBufferDecorator*> m_additional_sbs_;
+		const StructuredBufferTypeProxy<Graphics::SBs::InstanceSB>* m_instance_buffer_ = nullptr;
 
 	    bool m_b_task_dirty_ = false;
 	    

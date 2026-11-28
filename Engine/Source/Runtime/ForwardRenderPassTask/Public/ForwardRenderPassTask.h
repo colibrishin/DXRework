@@ -96,11 +96,13 @@ namespace Engine
                                            size_t                                                instance_resolved,
                                            StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> &instance_buffer,
                                            StructuredBufferTypeProxy<Graphics::SBs::VisibleSB>  &visible_buffer,
+                                           const StructuredBufferTypeProxy<Graphics::SBs::InstanceSB> *kept_instances,
                                            const Resources::Shader                              *shader,
                                            const Resources::Mesh                                *mesh,
                                            const IGraphicContext               *context,
                                            const aligned_vector<Graphics::SBs::InstanceSB *>    &instances,
-                                           const aligned_vector<TexturePair>                    &texture_pairs );
+                                           const aligned_vector<TexturePair>                    &texture_pairs,
+                                           const aligned_vector<uint32_t>                       &gpu_indices );
 
     public:
         void PreRun( const RenderMap*         render_map,

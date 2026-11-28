@@ -912,6 +912,7 @@ namespace Engine
         if ( !m_gpu_instances_ )
         {
             m_gpu_instances_ = gi.GetStructuredBuffer<Graphics::SBs::InstanceSB>();
+            Managers::Renderer::GetInstance().SetInstanceBuffer( &m_gpu_instances_ );
         }
         const IGraphicContextImpl& context   = gi.GetNewContext( 0, false, L"Instance Upload" );
         const IGraphicContext&     primitive = context.GetPointers();
@@ -1302,6 +1303,12 @@ namespace Engine
 
     ModelRendererRenderInstanceTask::~ModelRendererRenderInstanceTask()
     {
+        // A reloaded module's task may have registered its buffer already.
+        if ( !!m_gpu_instances_ && Managers::Renderer::IsInitialized() &&
+             Managers::Renderer::GetInstance().GetInstanceBuffer() == &m_gpu_instances_ )
+        {
+            Managers::Renderer::GetInstance().SetInstanceBuffer( nullptr );
+        }
         auto& alloc = get_instance_sb_pool_allocator();
         for ( auto* ptr : m_instance_generated_ )
         {
