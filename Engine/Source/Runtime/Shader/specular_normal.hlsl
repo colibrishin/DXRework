@@ -8,7 +8,7 @@ float4 ps_main(PixelInputType input) : SV_TARGET
 	float shadowFactor[MAX_NUM_LIGHTS];
 	GetShadowFactor(input.worldPosition, input.clipSpacePosZ, shadowFactor);
 
-    if (INST_REPEAT_TEX(bufInstance, input.instanceId) == true)
+    if (INST_REPEAT_TEX(bufInstance, VIS_INSTANCE(input.instanceId)) == true)
 	{
 		const float2 scaleWiseTex = input.tex * input.scale.xy;
 		const float2 repeatTex    = frac(scaleWiseTex);
@@ -17,9 +17,9 @@ float4 ps_main(PixelInputType input) : SV_TARGET
     
 	float4 textureColor = float4(0.f, 0.f, 0.f, 0.f);
 	
-    if (INST_TEX_SLOT0_ENABLE(bufInstance, input.instanceId) == true)
+    if (VIS_TEX_SLOT_ENABLE(input.instanceId, 0) == true)
     {
-        textureColor = Sample(PSSampler, input.tex, INST_TEX_SLOT0(bufInstance, input.instanceId));
+        textureColor = Sample(PSSampler, input.tex, VIS_TEX_SLOT(input.instanceId, 0));
     }
 	
 	float        normalLightIntensity[MAX_NUM_LIGHTS];
@@ -32,9 +32,9 @@ float4 ps_main(PixelInputType input) : SV_TARGET
 
     float4 normalMap = float4(0.f, 0.f, 0.f, 0.f);
 	
-    if (INST_TEX_SLOT1_ENABLE(bufInstance, input.instanceId) == true)
+    if (VIS_TEX_SLOT_ENABLE(input.instanceId, 1) == true)
     {
-        normalMap = Sample(PSSampler, input.tex, INST_TEX_SLOT1(bufInstance, input.instanceId));
+        normalMap = Sample(PSSampler, input.tex, VIS_TEX_SLOT(input.instanceId, 1));
     }
 	
 	normalMap = (normalMap * 2.0f) - 1.0f;
@@ -77,7 +77,7 @@ float4 ps_main(PixelInputType input) : SV_TARGET
 				 2.0f * normalLightIntensity[i] * input.normal - light_dir
 				);
 		specular[i] =
-				pow(saturate(dot(reflection[i], input.viewDirection)), INST_SPECULAR(bufInstance, input.instanceId));
+				pow(saturate(dot(reflection[i], input.viewDirection)), INST_SPECULAR(bufInstance, VIS_INSTANCE(input.instanceId)));
 
 		if (bufLight[i].type.x == LIGHT_TYPE_SPOT)
 		{
