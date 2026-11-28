@@ -40,6 +40,15 @@ Texture2DArray texShadowMap[MAX_NUM_LIGHTS] : register(t27);
 Texture3D texAnimations : register(t35);
 Texture3D texAtlases : register(t36);
 
+// Raster draws read bufInstance through their batch's visible list, one row per drawn instance (SV_InstanceID): x holds
+// the instance's index into bufInstance (bits 0-23) and its material texture enables (bit 24 + n), y its texture bind
+// slots (4 bits each).
+StructuredBuffer<uint2> bufVisible : register(t37);
+
+#define VIS_INSTANCE(ROW)           (bufVisible[ROW].x & 0xFFFFFF)
+#define VIS_TEX_SLOT(ROW, N)        int((bufVisible[ROW].y >> (4 * (N))) & 0xF)
+#define VIS_TEX_SLOT_ENABLE(ROW, N) int((bufVisible[ROW].x >> (24 + (N))) & 1)
+
 static const float4 g_ambientColor = float4(0.15f, 0.15f, 0.15f, 1.0f);
 
 cbuffer PerspectiveBuffer : register(b0)
