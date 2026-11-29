@@ -50,12 +50,12 @@ namespace WinAPI
             }
 			break;
 		}
-		// All other messages pass to the message handler in the system class.
 		default:
-			{
-				return WinAPIWrapper::GetInstance().MessageHandler(hwnd, umessage, wparam, lparam);
-			}
+			break;
 		}
+
+		// Every other message, key messages included, goes to the registered handlers (input, ImGui).
+		return WinAPIWrapper::GetInstance().MessageHandler(hwnd, umessage, wparam, lparam);
 	}
 
 	LRESULT WinAPIWrapper::MessageHandler(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)

@@ -9,6 +9,9 @@ namespace Engine::Managers
 
 	void InputManager::PreUpdate(const float dt)
 	{
+		// Take this frame's keyboard and mouse snapshot (current -> previous) before anything reads input.
+		g_input_accessor.GetInterface().Update();
+
 		m_current_mouse_position_ = GetNormalizedMousePosition();
 		Vector2 delta;
 		(m_current_mouse_position_ - m_previous_mouse_position_).Normalize(delta);
