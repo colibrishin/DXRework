@@ -111,13 +111,21 @@ namespace Engine::Managers
 			Vector3 lhs_weight_pen;
 			Vector3 rhs_weight_pen;
 
+			// A fixed body does not move: infinite mass and inertia and no velocity (it is never integrated, so a stored
+			// velocity is stale), so it takes none of the impulse or penetration.
+			const bool       other_fixed   = rb_other->IsFixed();
+			const float      other_invm    = other_fixed ? 0.f : cl_other->GetInverseMass();
+			const XMFLOAT3X3 other_inertia = other_fixed ? XMFLOAT3X3{} : cl_other->GetInertiaTensor();
+			const Vector3    other_lvel    = other_fixed ? Vector3::Zero : rb_other->GetT0LinearVelocity();
+			const Vector3    other_avel    = other_fixed ? Vector3::Zero : rb_other->GetT0AngularVelocity();
+
 			EvalImpulse
 					(
 					 pos, other_pos, collision_point, lhs_pen, lhs_normal, cl->GetInverseMass(),
-					 cl_other->GetInverseMass(), rb->GetT0AngularVelocity(),
-					 rb_other->GetT0AngularVelocity(), rb->GetT0LinearVelocity(),
-					 rb_other->GetT0LinearVelocity(), cl->GetInertiaTensor(),
-					 cl_other->GetInertiaTensor(), llimp, rlimp, laimp,
+					 other_invm, rb->GetT0AngularVelocity(),
+					 other_avel, rb->GetT0LinearVelocity(),
+					 other_lvel, cl->GetInertiaTensor(),
+					 other_inertia, llimp, rlimp, laimp,
 					 raimp, lhs_weight_pen, rhs_weight_pen
 					);
 
