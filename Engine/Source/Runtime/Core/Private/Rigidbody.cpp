@@ -24,9 +24,10 @@ namespace Engine::Components
 			GetOwner().lock()->AddComponent<Collider>();
 		}
 
-		SetGravityOverride(false);
-		SetFixed(false);
-		SetNoAngular(false);
+		// Apply the current settings to the physics actor: false for a new component, the source's for a copy.
+		SetGravityOverride(m_bGravityOverride);
+		SetFixed(m_bFixed);
+		SetNoAngular(m_b_no_angular_);
 
 #ifdef PHYSX_ENABLED
 		if constexpr (g_speculation_enabled)

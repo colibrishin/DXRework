@@ -4,6 +4,7 @@
 #include <any>
 
 #include "Collider.h"
+#include "Transform.h"
 #include "TaskScheduler.h"
 
 #if WITH_EDITOR
@@ -458,8 +459,23 @@ namespace Engine::Abstracts
 		cloned->m_cached_component_.clear();
 		cloned->m_components_.clear();
 
-		// Copy components
+		// Copy components. A component's Initialize() adds the components it depends on when they are missing
+		// (Collider and Rigidbody add a Transform, Rigidbody adds a Collider), and the copy would then be dropped as a
+		// duplicate. Add the copies of those dependencies first.
+		std::vector<Strong<Component>> ordered;
+		ordered.reserve(m_components_.size());
 		for (const auto& comp : m_components_ | std::views::values)
+		{
+			ordered.push_back(comp);
+		}
+		const auto rank = [](const Strong<Component>& comp)
+		{
+			const auto type = comp->GetTypeHash();
+			return type == Components::Transform::StaticTypeHash() ? 0 : type == Components::Collider::StaticTypeHash() ? 1 : 2;
+		};
+		std::ranges::stable_sort(ordered, {}, rank);
+
+		for (const auto& comp : ordered)
 		{
 			const auto& cloned_comp = comp->Clone();
 			cloned->addComponent(cloned_comp);
