@@ -32,6 +32,24 @@ bool Engine::DeferredRenderPassTaskModule::InitializeImpl()
                                             TEX_FORMAT_R32G32B32A32_FLOAT },
                                TEX_FORMAT_D32_FLOAT );
 
+    // Sprite atlases (AtlasAnimationTexture) in the G-buffer: base color from the current frame, holes discarded.
+    Resources::Shader::Create( "DeferredAtlasPass",
+                               "deferred_atlas_firstpass.hlsl",
+                               SHADER_DOMAIN_OPAQUE,
+                               true,
+                               SHADER_DEPTH_TEST_ALL,
+                               SHADER_DEPTH_LESS,
+                               SHADER_SAMPLER_CLAMP,
+                               SHADER_SAMPLER_LESS_EQUAL,
+                               SAMPLER_FILTER_MIN_MAG_MIP_POINT,
+                               SHADER_RASTERIZER_CULL_BACK,
+                               SHADER_RASTERIZER_FILL_SOLID,
+                               std::vector{ TEX_FORMAT_R32G32B32A32_FLOAT,
+                                            TEX_FORMAT_R8G8B8A8_UNORM,
+                                            TEX_FORMAT_R8G8B8A8_UNORM,
+                                            TEX_FORMAT_R32G32B32A32_FLOAT },
+                               TEX_FORMAT_D32_FLOAT );
+
     Resources::Shader::Create( "DeferredLightPass",
                                "deferred_secondpass.hlsl",
                                SHADER_DOMAIN_OPAQUE,

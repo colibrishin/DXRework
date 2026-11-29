@@ -32,6 +32,7 @@ public class DeferredRenderPassTask : EngineCommonProject
         conf.TargetCopyFiles.Add
         (
             @"deferred_default_firstpass.hlsl",
+            @"deferred_atlas_firstpass.hlsl",
             @"deferred_pbr_secondpass.hlsl",
             @"deferred_secondpass.hlsl"
         );

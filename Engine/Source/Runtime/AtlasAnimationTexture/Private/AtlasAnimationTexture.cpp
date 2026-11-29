@@ -73,6 +73,9 @@ namespace Engine::Resources
 		{
 			UINT64 width  = 0;
 			UINT   height = 0;
+			// The slices are filled by texture-to-texture copies, which need the same format family as the sources.
+			// Image loaders pick the format (PNG loads as BGRA), so take it from the first atlas.
+			eFormat format = TEX_FORMAT_R8G8B8A8_UNORM;
 
 			// Find the largest atlas to set the 3D texture dimensions.
 			for (UINT16 i = 0; i < num_atlases; ++i)
@@ -80,6 +83,11 @@ namespace Engine::Resources
 				m_atlases_[i]->Load();
 				width  = std::max(width, m_atlases_[i]->GetWidth());
 				height = std::max(height, m_atlases_[i]->GetHeight());
+
+				if (i == 0)
+				{
+					format = m_atlases_[i]->GetPrimitiveTexture()->GetDescription().Format;
+				}
 			}
 
 			GenericTextureDescription new_desc =
@@ -89,7 +97,7 @@ namespace Engine::Resources
 				.Width = width,
 				.Height = height,
 				.DepthOrArraySize = num_atlases,
-				.Format = TEX_FORMAT_R8G8B8A8_UNORM,
+				.Format = format,
 				.Flags = RESOURCE_FLAG_NONE,
 				.MipsLevel = 1,
 				.Layout = TEX_LAYOUT_UNKNOWN,
@@ -115,6 +123,12 @@ namespace Engine::Resources
 			// for matching with xml data.
 			for (UINT16 i = 0; i < num_atlases; ++i)
 			{
+				if (m_atlases_[i]->GetPrimitiveTexture()->GetDescription().Format != GetDescription().Format)
+				{
+					OutputDebugStringW(L"Warning: atlas texture format differs from the first atlas; slice left empty\n");
+					continue;
+				}
+
 				atlas_tex->Map(
 					m_atlases_[i]->GetPrimitiveTexture(),
 					m_atlases_[i]->GetWidth(),

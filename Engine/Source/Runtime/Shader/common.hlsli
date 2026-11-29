@@ -167,7 +167,9 @@ float4 SampleAtlas(in StructuredBuffer<ParamElement> buffer, in uint instance, i
     const float u = lerp(uRangeStart, uRangeEnd, texCoord.x);
     const float v = lerp(vRangeStart, vRangeEnd, texCoord.y);
 
-    return texAtlases.Sample(PSSampler, float3(u, v, INST_ANIM_IDX(buffer, instance)));
+    // Texture3D w is normalized: sample the centre of the animation's slice.
+    const float w = (float(INST_ANIM_IDX(buffer, instance)) + 0.5f) / float(depth);
+    return texAtlases.Sample(PSSampler, float3(u, v, w));
 }
 
 
