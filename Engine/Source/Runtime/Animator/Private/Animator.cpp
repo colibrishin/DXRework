@@ -81,18 +81,21 @@ namespace Engine::Components
 			}
 			else if (const Strong<Resources::Material>& mat = locked->GetMaterial(0).lock(); mat && !mat->GetAtlasTexture().expired())
 			{
-				const Strong<Resources::AtlasAnimation>& atlas_anim = mat->GetAtlasAnimation(m_animation_id_).lock();
-				duration = atlas_anim->GetDuration();
-				ResetIfTimer(atlas_anim);
-				UpdateTimer(atlas_anim);
+				// An index past the material's atlas animations (SetAnimation takes any index) leaves the frame as is.
+				if (const Strong<Resources::AtlasAnimation>& atlas_anim = mat->GetAtlasAnimation(m_animation_id_).lock())
+				{
+					duration = atlas_anim->GetDuration();
+					ResetIfTimer(atlas_anim);
+					UpdateTimer(atlas_anim);
 
-				AtlasFramePrimitive current_frame;
-				atlas_anim->GetFrame(m_current_frame_, current_frame);
+					AtlasFramePrimitive current_frame;
+					atlas_anim->GetFrame(m_current_frame_, current_frame);
 
-				m_primitive_.atlasX = current_frame.X;
-				m_primitive_.atlasY = current_frame.Y;
-				m_primitive_.atlasW = current_frame.Width;
-				m_primitive_.atlasH = current_frame.Height;
+					m_primitive_.atlasX = current_frame.X;
+					m_primitive_.atlasY = current_frame.Y;
+					m_primitive_.atlasW = current_frame.Width;
+					m_primitive_.atlasH = current_frame.Height;
+				}
 			}
 
 			m_primitive_.animationID = m_animation_id_;
@@ -127,6 +130,13 @@ namespace Engine::Components
 
 	void Animator::SetAnimation(UINT idx)
 	{
+		if (m_animation_id_ != idx)
+		{
+			// Start the new animation from its first frame, not at the time reached in the previous one.
+			m_current_frame_ = 0.0f;
+			m_total_dt_      = 0.0f;
+		}
+
 		m_animation_id_ = idx;
 	}
 
