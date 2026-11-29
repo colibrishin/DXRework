@@ -37,6 +37,17 @@ namespace Engine
 
         const float impulse_force = contact_vel.Dot(normal);
 
+        // Bodies already moving apart get no impulse (only the penetration is resolved); an impulse here would
+        // pull them back together, e.g. cancel a jump that starts in contact with the ground.
+        if (impulse_force > 0.f)
+        {
+            linear1  = vel1;
+            linear2  = vel2;
+            angular1 = rv1;
+            angular2 = rv2;
+            return;
+        }
+
         const Vector3 inertia1 =
                 (MathExtension::XMTensorCross(inertiaT1, rel1.Cross(normal)).Cross(rel1));
         const Vector3 inertia2 =
@@ -48,10 +59,12 @@ namespace Engine
 
         const Vector3 impulse = normal * j;
 
-        linear1 = -impulse * (1.f / invm1);
-        linear2 = impulse * (1.f / invm2);
+        // The impulse changes the velocities (scaled by inverse mass and inertia); it does not replace them.
+        // Replacing them dropped the tangential velocity on every contact and divided by the inverse mass.
+        linear1 = vel1 - impulse * invm1;
+        linear2 = vel2 + impulse * invm2;
 
-        angular1 = MathExtension::XMTensorCross(inertiaT1, rel1.Cross(-impulse));
-        angular2 = MathExtension::XMTensorCross(inertiaT2, rel2.Cross(impulse));
+        angular1 = rv1 + MathExtension::XMTensorCross(inertiaT1, rel1.Cross(-impulse));
+        angular2 = rv2 + MathExtension::XMTensorCross(inertiaT2, rel2.Cross(impulse));
     }
 }
