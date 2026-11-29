@@ -135,9 +135,8 @@ namespace Engine::Abstracts
 	{
 		if (const auto locked = child.lock())
 		{
-			m_children_.push_back(locked->GetLocalID());
-			m_children_cache_.insert({locked->GetLocalID(), child});
-
+			// Leave the previous parent first: when that is this object (added again), detaching afterwards would
+			// remove the entry just added and leave the child pointing at a parent that does not list it.
 			if (locked->m_parent_id_ != g_invalid_id)
 			{
 				if (const auto& parent = locked->m_parent_.lock())
@@ -145,6 +144,9 @@ namespace Engine::Abstracts
 					parent->DetachChild(locked->GetLocalID(), true);
 				}
 			}
+
+			m_children_.push_back(locked->GetLocalID());
+			m_children_cache_.insert({locked->GetLocalID(), child});
 
 			locked->m_parent_id_ = GetLocalID();
 			locked->m_parent_    = GetSharedPtr<ObjectBase>();
@@ -529,58 +531,43 @@ namespace Engine::Abstracts
 
     void ObjectBase::BeginPlay( const float dt )
     {
-		for (const auto& comp : m_cached_component_)
-		{
-            for ( const auto &component : m_components_ | std::views::values )
+        // Each component once, then the children. The children are copied first: a component may attach one
+        // here (a player component adopting the main camera, for example).
+        for ( const auto &component : m_components_ | std::views::values )
+        {
+            if ( component->GetActive() )
             {
-                if ( !component->GetActive() )
-                {
-                    continue;
-                }
-
                 component->BeginPlay( dt );
             }
+        }
 
-            for ( const auto &child : m_children_cache_ | std::views::values )
+        const std::vector<Weak<ObjectBase>> children = GetChildren();
+        for ( const auto &child : children )
+        {
+            if ( const auto locked = child.lock(); locked && locked->GetActive() )
             {
-                if ( const auto locked = child.lock() )
-                {
-                    if ( !locked->GetActive() )
-                    {
-                        continue;
-                    }
-
-                    locked->BeginPlay( dt );
-                }
+                locked->BeginPlay( dt );
             }
-		}
+        }
     }
 
     void ObjectBase::EndPlay( const float dt )
     {
-        for ( const auto &comp : m_cached_component_ )
+        // Each component once, then the children (copied first, as in BeginPlay).
+        for ( const auto &component : m_components_ | std::views::values )
         {
-            for ( const auto &component : m_components_ | std::views::values )
+            if ( component->GetActive() )
             {
-                if ( !component->GetActive() )
-                {
-                    continue;
-                }
-
                 component->EndPlay( dt );
             }
+        }
 
-            for ( const auto &child : m_children_cache_ | std::views::values )
+        const std::vector<Weak<ObjectBase>> children = GetChildren();
+        for ( const auto &child : children )
+        {
+            if ( const auto locked = child.lock(); locked && locked->GetActive() )
             {
-                if ( const auto locked = child.lock() )
-                {
-                    if ( !locked->GetActive() )
-                    {
-                        continue;
-                    }
-
-                    locked->EndPlay( dt );
-                }
+                locked->EndPlay( dt );
             }
         }
 	}
