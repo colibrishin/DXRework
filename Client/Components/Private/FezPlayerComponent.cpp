@@ -291,7 +291,7 @@ void FezPlayerComponent::MoveCameraToChild() const
 
 			if (const auto& cam = scene->GetMainCamera().lock())
 			{
-				owner->AddChild(cam->GetSharedPtr<Abstracts::ObjectBase>());
+				owner->AddChild(cam->GetSharedPtr<Abstracts::ObjectBase>(), true);
 				cam->SetName("Camera");
 				cam->SetFOV(20.f);
 				cam->SetOrthogonal(true);
@@ -331,8 +331,9 @@ void FezPlayerComponent::UpdateMove()
 	constexpr float speed = 10.f;
 	bool            moving = false;
 
+	// Held keys (IsKeyDown): IsKeyPressed is true only on the frame the key goes down.
 	// todo: speed limit
-	if (Managers::InputManager::GetInstance().IsKeyPressed(Keyboard::D))
+	if (Managers::InputManager::GetInstance().IsKeyDown(Keyboard::D))
 	{
 		if (rb->GetT0LinearVelocity().x <= speed)
 		{
@@ -340,7 +341,7 @@ void FezPlayerComponent::UpdateMove()
 			moving = true;
 		}
 	}
-	if (Managers::InputManager::GetInstance().IsKeyPressed(Keyboard::A))
+	if (Managers::InputManager::GetInstance().IsKeyDown(Keyboard::A))
 	{
 		if (rb->GetT0LinearVelocity().x >= -speed)
 		{
@@ -701,8 +702,8 @@ void FezPlayerComponent::UpdateJump()
 	const auto& scene = owner->GetScene().lock();
 
 #if CLIENT || WITH_EDITOR
-	if (Managers::InputManager::GetInstance().IsKeyPressed(Keyboard::W) ||
-		Managers::InputManager::GetInstance().IsKeyPressed(Keyboard::Space))
+	if (Managers::InputManager::GetInstance().IsKeyDown(Keyboard::W) ||
+		Managers::InputManager::GetInstance().IsKeyDown(Keyboard::Space))
 	{
 		rb->AddT1Force(up * s_jump_speed);
 
