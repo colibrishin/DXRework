@@ -469,10 +469,8 @@ namespace Engine
                 {
                     m_main_camera_ = clone->GetSharedPtr<Objects::Camera>();
                 }
-                if ( const Strong<Objects::Light> &light = Cast<Objects::Light>( clone ) )
-                {
-                    m_lights_.emplace_back( light );
-                }
+                // Lights are registered by AddObjectFinalize when the object is added; adding them here too listed
+                // every light twice in the copy (twice the light in play mode).
             };
 
 			const auto &resetScene = []( const Strong<Abstracts::ObjectBase> &obj )
