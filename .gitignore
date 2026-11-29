@@ -386,7 +386,6 @@ MigrationBackup/
 vcpkg.disable-metrics
 archives
 .DS_Store
-prefab/
 *.swp
 
 ###################
@@ -395,6 +394,28 @@ prefab/
 pythonenv3.8/
 .venv/
 
-DX/Metadata
+!DX/Metadata/**
+DX/Metadata/_excluded/**
 
-!DX/fmod/lib/*
+Engine/***/blob/*
+Client/***/blob/*
+!Engine/Source/ThirdParty/*/lib/*
+
+
+Binaries/***
+Intermediate/***
+*.bff
+*.fdb
+
+!Build/
+Programs/CMake
+Programs/vcpkg
+lock
+balius/target/.rustc_info.json
+*.sln
+*.vcxproj
+*.dep
+
+Programs/vcpkg
+
+.cursor
