@@ -1,3 +1,5 @@
+#include <cmath>
+#include "Animator.h"
 #include "Components/Public/FezPlayerComponent.h"
 
 #include "MathExtension.hpp"
@@ -60,6 +62,8 @@ void FezPlayerComponent::BeginPlay( const float dt )
     }
 
     rb->SetFrictionCoefficient( 0.1 );
+    // The player turns only through the 90 degree view rotation, never from collisions.
+    rb->SetNoAngular( true );
 }
 
 void FezPlayerComponent::PreUpdate(const float dt)
@@ -69,8 +73,10 @@ void FezPlayerComponent::PreUpdate(const float dt)
 void FezPlayerComponent::Update(const float dt)
 {
 	m_prev_state_ = m_state_;
+	m_frame_dt_ = dt;
 
 	UpdateGrounded();
+	SettleOnGround();
 
 	switch (m_state_)
 	{
@@ -142,6 +148,52 @@ void FezPlayerComponent::Update(const float dt)
 		break;
 	default:;
 	}
+
+	UpdateAnimation();
+}
+
+void FezPlayerComponent::SetStateAnimation(const eCharacterState state, const UINT animation)
+{
+	m_state_animations_[state] = animation;
+}
+
+void FezPlayerComponent::UpdateAnimation() const
+{
+	const auto it = m_state_animations_.find(m_state_);
+	if (it == m_state_animations_.end())
+	{
+		return;
+	}
+
+	if (const auto& owner = GetOwner().lock())
+	{
+		if (const auto& animator = owner->GetComponent<Components::Animator>().lock();
+			animator && animator->GetAnimation() != it->second)
+		{
+			animator->SetAnimation(it->second);
+		}
+	}
+}
+
+void FezPlayerComponent::SettleOnGround() const
+{
+	// Standing or walking on the ground: drop the upward velocity a landing bounce leaves, so the player does not
+	// hop while walking and every jump starts from rest.
+	if (!m_b_grounded_ || (m_state_ != CHAR_STATE_IDLE && m_state_ != CHAR_STATE_WALK))
+	{
+		return;
+	}
+
+	if (const auto& owner = GetOwner().lock())
+	{
+		if (const auto& rb = owner->GetComponent<Components::Rigidbody>().lock(); rb && !rb->IsFixed())
+		{
+			if (const Vector3 v = rb->GetT0LinearVelocity(); v.y > 0.f)
+			{
+				rb->SetT0LinearVelocity({ v.x, 0.f, v.z });
+			}
+		}
+	}
 }
 
 void FezPlayerComponent::PostUpdate(const float dt)
@@ -150,6 +202,30 @@ void FezPlayerComponent::PostUpdate(const float dt)
 
 void FezPlayerComponent::FixedUpdate(const float dt)
 {
+	// Hand the held-key force gathered over the frames since the last physics step to the rigidbody, as the average
+	// force over that time. Adding it every frame instead scaled it with the frame rate: the physics step consumes
+	// the accumulated force once per fixed step, however many frames added to it.
+	if (dt <= 0.f || m_pending_force_time_ <= 0.f)
+	{
+		return;
+	}
+
+	if (const auto& owner = GetOwner().lock())
+	{
+		if (const auto& rb = owner->GetComponent<Components::Rigidbody>().lock())
+		{
+			rb->AddT1Force(m_pending_force_ / dt);
+		}
+	}
+
+	m_pending_force_      = Vector3::Zero;
+	m_pending_force_time_ = 0.f;
+}
+
+void FezPlayerComponent::AddHeldForce(const Vector3& force)
+{
+	m_pending_force_ += force * m_frame_dt_;
+	m_pending_force_time_ += m_frame_dt_;
 }
 
 Vector3 FezPlayerComponent::GetForward() const
@@ -238,7 +314,8 @@ void FezPlayerComponent::ApplyGravity() const
 	{
 		if (const auto& rb = owner->GetComponent<Components::Rigidbody>().lock())
 		{
-			rb->SetFixed(true);
+			// Turned gravity on by fixing the body (copy of IgnoreLerp), which froze the player after a vault.
+			rb->SetGravityOverride(true);
 		}
 	}
 }
@@ -265,8 +342,12 @@ void FezPlayerComponent::ApplyLerp() const
 	}
 }
 
-void FezPlayerComponent::Fullstop() const
+void FezPlayerComponent::Fullstop()
 {
+	// Drop the held-key force not yet handed to the physics step too, or it pushes again after the stop.
+	m_pending_force_      = Vector3::Zero;
+	m_pending_force_time_ = 0.f;
+
 	if (const auto& owner = GetOwner().lock())
 	{
 		if (const auto& rb = owner->GetComponent<Components::Rigidbody>().lock())
@@ -337,7 +418,7 @@ void FezPlayerComponent::UpdateMove()
 	{
 		if (rb->GetT0LinearVelocity().x <= speed)
 		{
-			rb->AddT1Force(right * speed);
+			AddHeldForce(right * speed);
 			moving = true;
 		}
 	}
@@ -345,9 +426,19 @@ void FezPlayerComponent::UpdateMove()
 	{
 		if (rb->GetT0LinearVelocity().x >= -speed)
 		{
-			rb->AddT1Force(-right * speed);
+			AddHeldForce(-right * speed);
 			moving = true;
 		}
+	}
+
+	if (!moving && m_state_ == CHAR_STATE_WALK)
+	{
+		// Stop where the key is released instead of sliding on (also drop the force still waiting for the physics step).
+		const Vector3 v = rb->GetT0LinearVelocity();
+		rb->SetT0LinearVelocity({ 0.f, v.y, 0.f });
+		m_pending_force_      = Vector3::Zero;
+		m_pending_force_time_ = 0.f;
+		m_state_ = CHAR_STATE_IDLE;
 	}
 
 	if (moving && (m_state_ == CHAR_STATE_IDLE || m_state_ == CHAR_STATE_POST_ROTATE))
@@ -588,9 +679,10 @@ void FezPlayerComponent::UpdateGrounded()
 	bool        hit = false;
 
 	const auto& octree = scene->GetObjectTree();
+	const float half_height = tr->GetWorldScale().y * 0.5f;
 	octree.Iterate
 	(
-		pos, [&hit, &owner, &cldr, &center](const Weak<Abstracts::ObjectBase>& obj)
+		pos, [&hit, &owner, &cldr, &center, half_height](const Weak<Abstracts::ObjectBase>& obj)
 		{
 			if (const auto& locked = obj.lock())
 			{
@@ -628,7 +720,11 @@ void FezPlayerComponent::UpdateGrounded()
 
 				// Check whether two objects are colliding in direction of down
 				// Also check for position in y-axis so that it doesn't collide with ceiling
-				if (Components::Collider::Intersects(cldr, rcl, Vector3::Down) &&
+				// Touching counts too (a ray from the centre reaching the ground within the margin): the collision response
+				// pushes the player just out of the ground every physics step, so an overlap test alone flips between
+				// grounded and not while standing still.
+				if ((Components::Collider::Intersects(cldr, rcl, Vector3::Down) ||
+					 Components::Collider::Intersects(cldr, rcl, half_height + s_ground_margin, Vector3::Down)) &&
 					center.y > rtr->GetWorldPosition().y)
 				{
 					hit = true;
@@ -640,10 +736,8 @@ void FezPlayerComponent::UpdateGrounded()
 		}
 	);
 
-	if (hit)
-	{
-		m_b_grounded_ = true;
-	}
+	// Recomputed every frame: once set, it used to stay true, so a jump fell back to idle in mid-air.
+	m_b_grounded_ = hit;
 }
 
 void FezPlayerComponent::UpdateInitialJump()
@@ -671,7 +765,7 @@ void FezPlayerComponent::UpdateInitialJump()
 
 #if CLIENT || WITH_EDITOR
 	// Discrete key check for initial jump. Continuous key check for jump will be done in jump state.
-	if (Managers::InputManager::GetInstance().IsKeyPressed(Keyboard::Space))
+	if (m_b_grounded_ && Managers::InputManager::GetInstance().IsKeyPressed(Keyboard::Space))
 	{
 		DoInitialJump(rb, up);
 	}
@@ -705,9 +799,10 @@ void FezPlayerComponent::UpdateJump()
 	if (Managers::InputManager::GetInstance().IsKeyDown(Keyboard::W) ||
 		Managers::InputManager::GetInstance().IsKeyDown(Keyboard::Space))
 	{
-		rb->AddT1Force(up * s_jump_speed);
+		// Holding the key lightens gravity while rising, so a longer press jumps higher.
+		AddHeldForce(up * s_jump_hold_lift);
 
-		if (rb->GetT0LinearVelocity().y >= s_jump_apex)
+		if (rb->GetT0LinearVelocity().y <= 0.f)
 		{
 			m_state_ = CHAR_STATE_FALL;
 			ApplyCollision();
@@ -743,6 +838,11 @@ void FezPlayerComponent::UpdateFall()
 
 	if (m_b_grounded_)
 	{
+		// Land without bouncing back up.
+		if (const Vector3 v = rb->GetT0LinearVelocity(); v.y > 0.f)
+		{
+			rb->SetT0LinearVelocity({ v.x, 0.f, v.z });
+		}
 		m_state_ = CHAR_STATE_IDLE;
 	}
 }
@@ -879,12 +979,12 @@ void FezPlayerComponent::UpdateVault()
 	if (Managers::InputManager::GetInstance().IsKeyDown(Keyboard::D))
 	{
 		pressed = true;
-		rb->AddT1Force(right * 1.f);
+		AddHeldForce(right * 1.f);
 	}
 	if (Managers::InputManager::GetInstance().IsKeyDown(Keyboard::A))
 	{
 		pressed = true;
-		rb->AddT1Force(left * 1.f);
+		AddHeldForce(left * 1.f);
 	}
 
 	// If the player is previously vaulted, revert back to the vault state.
@@ -958,7 +1058,10 @@ void FezPlayerComponent::UpdateVault()
 
 void FezPlayerComponent::DoInitialJump(const Engine::Strong<Engine::Components::Rigidbody>& rb, const Vector3& up)
 {
-	rb->AddT1Force(up * s_jump_initial_speed);
+	// Take off with a set upward speed (s_jump_tap_height for a tap) rather than a one-step force, whose
+	// result depended on the velocity left by the last ground contact.
+	const Vector3 v = rb->GetT0LinearVelocity();
+	rb->SetT0LinearVelocity(Vector3{ v.x, 0.f, v.z } + up * std::sqrt(2.f * s_gravity * s_jump_tap_height));
 	m_state_ = CHAR_STATE_JUMP;
 	// Change the layer to none so that the player can jump through the cube.
 	IgnoreCollision();

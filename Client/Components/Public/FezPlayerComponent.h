@@ -3,6 +3,8 @@
 #include "Component.h"
 #include "Verlet.hpp"
 
+#include <map>
+
 #include "FezPlayerComponent.generated.h"
 
 class CubifyComponent;
@@ -28,6 +30,9 @@ class ENGINE_CLIENT_API FezPlayerComponent : public Engine::Abstracts::Component
 	void Update(const float dt) override;
 	void PostUpdate(const float dt) override;
 	void FixedUpdate(const float dt) override;
+
+	// Animation the Animator plays in a state (index into the owner's atlas animations).
+	void SetStateAnimation(eCharacterState state, UINT animation);
 
 	void SetRotateAllowed(const bool allowed)
 	{
@@ -68,9 +73,12 @@ protected:
 
 private:
 	FezPlayerComponent();
-	constexpr static float s_jump_speed = -Engine::g_gravity_vec.y;
-	constexpr static float s_jump_initial_speed = s_jump_speed * 3.f;
-	constexpr static float s_jump_apex = 10.f;
+	constexpr static float s_gravity = -Engine::g_gravity_vec.y;
+	// Jump height for a tap; holding the key lifts with half of gravity while rising (about twice as high).
+	constexpr static float s_jump_tap_height = 1.f;
+	constexpr static float s_jump_hold_lift = s_gravity * 0.5f;
+	// Distance below the player that still counts as standing on the ground.
+	constexpr static float s_ground_margin = 0.2f;
 
 	// Utilities
 	void IgnoreCollision() const;
@@ -79,8 +87,12 @@ private:
 	void ApplyGravity() const;
 	void IgnoreLerp() const;
 	void ApplyLerp() const;
-	void Fullstop() const;
+	void Fullstop();
 	void MoveCameraToChild() const;
+	// Force applied while a key is held: gathered per frame, applied once per physics step (see FixedUpdate).
+	void AddHeldForce(const Vector3& force);
+	void SettleOnGround() const;
+	void UpdateAnimation() const;
 
 	// State changes
 	void UpdateMove();
@@ -146,4 +158,11 @@ private:
 	bool m_b_climbing_;
 	EPROPERTY()
 	bool m_b_vaulting_;
+
+	// Not serialized: per-frame input state.
+	float   m_frame_dt_ = 0.f;
+	Vector3 m_pending_force_ = Vector3::Zero;
+	float   m_pending_force_time_ = 0.f;
+	// Animator animation index per state (not serialized; set by the scene that loads the sprites).
+	std::map<eCharacterState, UINT> m_state_animations_;
 };
